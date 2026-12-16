@@ -1,0 +1,124 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    # No bind-mount here on purpose: the image already bakes the code in
+    # via COPY . . at build time. Mounting the host ./backend directory
+    # over it caused a real, reproducible bug — 6 services (backend + 4
+    # celery workers/beat + flower) all bind-mounting the SAME host
+    # directory and starting concurrently triggers a known Docker
+    # Desktop for Mac file-sharing race (VirtioFS/gRPC-FUSE), surfacing
+    # as `OSError: [Errno 35] Resource deadlock avoided` and spurious
+    # "alembic.ini not found" errors on file reads that should succeed.
+    # For live-reload during development, run the backend directly with
+    # a local venv (see README) instead of through this container.
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  celery_worker_sending:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - backend
+      - redis
+      - postgres
+    command: celery -A app.celery_app.celery_app worker --loglevel=info --concurrency=4 -Q sending -n sending@%h
+
+  celery_worker_inbox:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - backend
+      - redis
+      - postgres
+    command: celery -A app.celery_app.celery_app worker --loglevel=info --concurrency=4 -Q inbox -n inbox@%h
+
+  celery_worker_housekeeping:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - backend
+      - redis
+      - postgres
+    command: celery -A app.celery_app.celery_app worker --loglevel=info --concurrency=2 -Q housekeeping,default -n housekeeping@%h
+
+  celery_beat:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - backend
+      - redis
+      - postgres
+    command: celery -A app.celery_app.celery_app beat --loglevel=info
+
+  flower:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - redis
+    ports:
+      - "5555:5555"
+    command: celery -A app.celery_app.celery_app flower --port=5555
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL}
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - backend
+    ports:
+      - "3000:3000"
+    # No source bind-mounts here on purpose: this is now a production
+    # image (npm run build baked at image build time), not the dev
+    # server — mounting ./frontend over it would serve stale/mismatched
+    # code against the compiled .next output. For local development, run
+    # `npm run dev` directly in frontend/ instead of through this service.
+
+volumes:
+  pgdata:

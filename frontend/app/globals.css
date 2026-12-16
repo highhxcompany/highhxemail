@@ -1,0 +1,74 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-display: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', monospace;
+}
+
+body {
+  font-family: var(--font-body);
+  background-color: #F3F4F8;
+  color: #0D1220;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono, .tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.card {
+  @apply bg-white rounded-2xl border border-black/[0.06] p-6;
+  box-shadow: 0 1px 2px rgba(13, 18, 32, 0.04), 0 8px 24px -12px rgba(13, 18, 32, 0.08);
+}
+
+.btn-primary {
+  @apply bg-ember-500 hover:bg-ember-600 text-white font-semibold px-4 py-2.5 rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+  box-shadow: 0 1px 2px rgba(232, 71, 28, 0.15), 0 6px 16px -6px rgba(255, 93, 46, 0.45);
+}
+
+.btn-secondary {
+  @apply bg-white border border-ink/10 hover:border-ink/20 hover:bg-ink/[0.02] text-ink font-medium px-4 py-2.5 rounded-xl transition-colors;
+}
+
+.btn-ghost {
+  @apply text-slate-450 hover:text-ink font-medium transition-colors;
+}
+
+.input {
+  @apply w-full border border-ink/10 rounded-xl px-3.5 py-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-ember-500/30 focus:border-ember-500/60 transition-shadow;
+}
+
+.eyebrow {
+  @apply font-mono text-xs uppercase tracking-[0.16em] text-slate-450;
+}
+
+.pill {
+  @apply inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulseGlow {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+.animate-pulse-glow {
+  animation: pulseGlow 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse-glow, .animate-[fadeIn_0.15s_ease-out] {
+    animation: none !important;
+  }
+}

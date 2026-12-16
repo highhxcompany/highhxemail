@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: warmup
+          POSTGRES_PASSWORD: warmup_pw
+          POSTGRES_DB: warmup_db
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U warmup -d warmup_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      ENVIRONMENT: test
+      SECRET_KEY: ci-test-secret
+      FERNET_KEY: ${{ secrets.CI_FERNET_KEY }}
+      DATABASE_URL: postgresql+asyncpg://warmup:warmup_pw@localhost:5432/warmup_db
+      SYNC_DATABASE_URL: postgresql+psycopg2://warmup:warmup_pw@localhost:5432/warmup_db
+      REDIS_URL: redis://localhost:6379/0
+      CELERY_BROKER_URL: redis://localhost:6379/1
+      CELERY_RESULT_BACKEND: redis://localhost:6379/2
+      GOOGLE_CLIENT_ID: ci-fake-client-id
+      GOOGLE_CLIENT_SECRET: ci-fake-client-secret
+      FRONTEND_URL: http://localhost:3000
+      LEMONSQUEEZY_WEBHOOK_SECRET: ci-fake-lemonsqueezy-webhook-secret
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Generate a throwaway FERNET_KEY if none is configured
+        if: env.FERNET_KEY == ''
+        run: echo "FERNET_KEY=$(python3 -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Alembic migrations against the real service DB
+        run: alembic upgrade head
+
+      - name: Seed templates + plans (also exercises the seed scripts)
+        run: |
+          python -m app.templates_data.generate_templates
+          python -m app.templates_data.seed_plans
+
+      - name: Run integration test suite (real Postgres + Redis)
+        run: pytest -v
+
+      - name: Sanity-boot the API and hit /health
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          sleep 3
+          curl -sf http://127.0.0.1:8000/health
+
+      - name: Verify Celery app + beat schedule load cleanly
+        run: |
+          celery -A app.celery_app.celery_app inspect ping --timeout=1 || true
+          python -c "from app.celery_app import celery_app; assert len(celery_app.conf.beat_schedule) > 0"
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm install
+      - name: Real production build (catches JSX/import errors, not just lint)
+        env:
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:8000/api/v1
+        run: npx next build
